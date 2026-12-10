@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab de procesos e hilos</title>
+<meta name="claude:search" content="Visor interactivo paso a paso de Sistemas Operativos: proceso y PCB, los 5 estados, modo usuario y kernel, multinúcleo y multiprocesador, hilos (compartido vs privado) y ULT vs KLT. Se avanza con botones o flechas del teclado; cada paso cambia un diagrama y trae una pregunta de repaso. Estilo de lecciones visuales paso a paso, en español, con tema claro y oscuro.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Plan: barra de lecciones a la izquierda, escenario con diagrama + explicación + pregunta a la derecha. */
+:root{--bg:#f5f2ea;--panel:#fffdf8;--ink:#1c2230;--muted:#5b6475;--line:#ddd6c6;--accent:#0b7a75;--shared:#2f5fd0;--private:#c2610c;--kernel:#7a3fc4;--bad:#c23a3a;--good:#1f8a4c;--font-body:'IBM Plex Sans',system-ui,sans-serif;--font-mono:'IBM Plex Mono',ui-monospace,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171f;--panel:#1b1f2a;--ink:#e8eaf0;--muted:#9aa3b5;--line:#2e3547;--accent:#3fd0c6;--shared:#7ea2ff;--private:#ffa65c;--kernel:#c39bff;--bad:#ff7d7d;--good:#5fd790;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14171f;--panel:#1b1f2a;--ink:#e8eaf0;--muted:#9aa3b5;--line:#2e3547;--accent:#3fd0c6;--shared:#7ea2ff;--private:#ffa65c;--kernel:#c39bff;--bad:#ff7d7d;--good:#5fd790;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.55 var(--font-body)}
+h1,h2,h3{text-wrap:balance;margin:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{max-width:1100px;margin:0 auto;padding:22px 16px 14px;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+.top h1{font-size:26px;font-weight:600;letter-spacing:-.01em}
+.top p{margin:4px 0 0;color:var(--muted);font-size:14px}
+.practice{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--muted);cursor:pointer}
+.practice input{width:18px;height:18px;accent-color:var(--accent)}
+</style>
+<header class="top">
+  <div>
+    <h1>Lab de procesos e hilos</h1>
+    <p>Sistemas Operativos · lecciones 5 y 6 · un concepto por paso</p>
+  </div>
+  <label class="practice" for="practice"><input type="checkbox" id="practice"> Modo práctica: oculta las etiquetas del diagrama de estados</label>
+</header>
+
+<style>
+.app{max-width:1100px;margin:0 auto;padding:0 16px 40px;display:grid;grid-template-columns:230px minmax(0,1fr);gap:20px;align-items:start}
+.lessons{display:flex;flex-direction:column;gap:6px}
+.lesson{display:flex;gap:10px;align-items:center;text-align:left;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font:500 14px/1.3 var(--font-body);cursor:pointer}
+.lesson .n{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:500 12px var(--font-mono);background:var(--bg);border:1px solid var(--line)}
+.lesson .meta{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+.lesson[aria-current="true"]{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
+.lesson[aria-current="true"] .n{background:var(--accent);border-color:var(--accent);color:var(--panel)}
+.lesson.done .n::after{content:"";}
+.lesson.done .n{border-color:var(--good);color:var(--good)}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+@media (max-width:780px){.app{grid-template-columns:minmax(0,1fr)}.lessons{flex-direction:row;overflow-x:auto;padding-bottom:6px}.lesson{min-width:190px}}
+</style>
+<main class="app">
+  <nav class="lessons" id="lessons" aria-label="Lecciones"></nav>
+
+  <style>
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .head{padding:16px 18px 12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 16px;align-items:baseline}
+  .head h2{font-size:19px;font-weight:600}
+  .head .ref{font-size:13px;color:var(--muted)}
+  .segs{display:flex;gap:4px;padding:0 18px 14px}
+  .seg{flex:1;height:8px;border-radius:4px;border:0;background:var(--line);cursor:pointer;padding:0}
+  .seg.past{background:color-mix(in srgb,var(--accent) 45%,var(--line))}
+  .seg.now{background:var(--accent)}
+  .figure{overflow-x:auto;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 55%,var(--panel))}
+  .figure svg{display:block;width:100%;min-width:600px;height:auto}
+  .body{padding:18px;display:grid;gap:14px}
+  .body h3{font-size:20px;font-weight:600}
+  .body p{margin:0;max-width:68ch}
+  .tag{display:inline-block;font:500 12px var(--font-mono);color:var(--accent);margin-right:8px;text-transform:uppercase;letter-spacing:.04em}
+  .ex,.nt{font-size:15px;color:var(--muted)}
+  .q{border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line));background:color-mix(in srgb,var(--accent) 8%,var(--panel));border-radius:12px;padding:14px 16px;display:grid;gap:10px}
+  .q strong{font-weight:600}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .btn{font:500 14px var(--font-body);padding:9px 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--panel)}
+  .btn[disabled]{opacity:.45;cursor:default}
+  .copied{font-size:13px;color:var(--good)}
+  .fallback{width:100%;min-height:84px;font:400 13px/1.4 var(--font-mono);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+  .nav{display:flex;justify-content:space-between;gap:10px;padding:0 18px 18px}
+  </style>
+  <section class="card" aria-live="polite">
+    <div class="head"><h2 id="lt"></h2><span class="ref" id="lref"></span></div>
+    <div class="segs" id="segs" role="group" aria-label="Pasos de la lección"></div>
+    <div class="figure" id="fig"></div>
+    <div class="body">
+      <div><span class="tag" id="stag"></span><h3 id="st" style="display:inline"></h3></div>
+      <p id="sp"></p>
+      <p class="ex" id="sex"></p>
+      <p class="nt" id="snt"></p>
+      <div class="q">
+        <div><strong>Pregúntate:</strong> <span id="sq"></span></div>
+        <div class="row">
+          <button class="btn" id="copy" type="button">Copiar pregunta para Claude</button>
+          <span class="copied" id="copied" hidden>Copiado. Pégalo en el chat y escribe tu respuesta.</span>
+        </div>
+        <textarea class="fallback" id="fb" hidden readonly aria-label="Texto para copiar"></textarea>
+      </div>
+    </div>
+    <div class="nav">
+      <button class="btn" id="prev" type="button">← Anterior</button>
+      <button class="btn primary" id="next" type="button">Siguiente →</button>
+    </div>
+  </section>
+</main>
+
+<style>
+.foot{max-width:1100px;margin:0 auto;padding:0 16px 40px;color:var(--muted);font-size:14px}
+.foot a{color:var(--accent)}
+</style>
+<footer class="foot">
+  Basado en tus notas y diapositivas de la UVEG (lecciones 5 y 6), en OSTEP (<a href="https://pages.cs.wisc.edu/~remzi/OSTEP/" target="_blank" rel="noopener">Operating Systems: Three Easy Pieces</a>, gratis) y en explicaciones de Claude. Si algo difiere de tus diapositivas, para los retos manda la fuente de tu curso.
+</footer>
+
+<style>
+svg .bx{fill:var(--panel);stroke:var(--line);stroke-width:1.5}
+svg .dp{fill:var(--line)}
+svg .bx.on{stroke:var(--accent);stroke-width:3}
+svg .bx.ca{stroke:var(--accent);fill:color-mix(in srgb,var(--accent) 10%,var(--panel))}
+svg .bx.cs{stroke:var(--shared);fill:color-mix(in srgb,var(--shared) 13%,var(--panel))}
+svg .bx.cp{stroke:var(--private);fill:color-mix(in srgb,var(--private) 13%,var(--panel))}
+svg .bx.ck{stroke:var(--kernel);fill:color-mix(in srgb,var(--kernel) 13%,var(--panel))}
+svg .bx.cb{stroke:var(--bad);fill:color-mix(in srgb,var(--bad) 13%,var(--panel))}
+svg .bx.cg{stroke:var(--good);fill:color-mix(in srgb,var(--good) 13%,var(--panel))}
+svg .t{fill:var(--ink);font:500 13.5px var(--font-body)}
+svg .ts{fill:var(--muted);font:400 12px var(--font-body)}
+svg .tm{font-family:var(--font-mono);font-weight:400}
+svg .b{font-weight:600}
+svg .t.ca,svg .ts.ca{fill:var(--accent)} svg .t.cs,svg .ts.cs{fill:var(--shared)} svg .t.cp,svg .ts.cp{fill:var(--private)} svg .t.ck,svg .ts.ck{fill:var(--kernel)} svg .t.cb,svg .ts.cb{fill:var(--bad)} svg .t.cg,svg .ts.cg{fill:var(--good)}
+svg .ar{stroke:var(--muted);stroke-width:2;fill:none}
+svg .ar.ca{stroke:var(--accent);stroke-width:3} svg .ar.cs{stroke:var(--shared)} svg .ar.cp{stroke:var(--private)} svg .ar.ck{stroke:var(--kernel);stroke-width:3} svg .ar.cb{stroke:var(--bad)} svg .ar.dash{stroke-dasharray:6 5}
+svg .mk-n{fill:var(--muted)} svg .mk-ca{fill:var(--accent)} svg .mk-ck{fill:var(--kernel)} svg .mk-cb{fill:var(--bad)} svg .mk-cs{fill:var(--shared)} svg .mk-cp{fill:var(--private)}
+svg .dim{opacity:.32}
+svg .faint{opacity:.55}
+body.practice svg .lbl{visibility:hidden}
+</style>
+
+<script>
+(function(){
+var W=680,H=340;
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function box(x,y,w,h,label,o){o=o||{};
+  var s='<g class="'+(o.dim?'dim':'')+'">';
+  if(!o.flat) s+='<rect class="dp" x="'+(x+4)+'" y="'+(y+4)+'" width="'+w+'" height="'+h+'" rx="8"/>';
+  s+='<rect class="bx '+(o.c||'')+' '+(o.on?'on':'')+'" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="8"/>';
+  if(label!=null){var ty=o.sub?y+h/2-3:y+h/2+5;
+    s+='<text class="t'+(o.mono?' tm':'')+(o.tc?' '+o.tc:'')+'" x="'+(x+w/2)+'" y="'+ty+'" text-anchor="middle">'+esc(label)+'</text>';}
+  if(o.sub) s+='<text class="ts'+(o.tc?' '+o.tc:'')+'" x="'+(x+w/2)+'" y="'+(y+h/2+14)+'" text-anchor="middle">'+esc(o.sub)+'</text>';
+  return s+'</g>';}
+function tx(x,y,s,o){o=o||{};
+  return '<text class="'+(o.s?'ts':'t')+(o.mono?' tm':'')+(o.b?' b':'')+' '+(o.c||'')+' '+(o.l?'lbl':'')+'" x="'+x+'" y="'+y+'" text-anchor="'+(o.a||'start')+'">'+esc(s)+'</text>';}
+function ar(x1,y1,x2,y2,o){o=o||{};var c=o.c||'n';
+  return '<line class="ar '+(o.c||'')+(o.dash?' dash':'')+(o.faint?' faint':'')+'" x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'" marker-end="url(#mk-'+c+')"/>';}
+function defs(){var d='<defs>';['n','ca','ck','cb','cs','cp'].forEach(function(c){
+  d+='<marker id="mk-'+c+'" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-'+c+'" d="M0 0L10 5L0 10z"/></marker>';});
+  return d+'</defs>';}
+
+/* ---------- Lección 1: proceso y PCB ---------- */
+function dProceso(i){
+  if(i===0){
+    return box(30,110,150,76,'app.rb',{sub:'archivo en disco'})
+      +ar(192,148,262,148,{c:'ca'})+tx(227,136,'se ejecuta',{a:'middle',s:1})
+      +box(274,34,376,262,null,{flat:true,c:'ca'})+tx(294,62,'Proceso · PID 4021',{b:1})
+      +tx(294,82,'memoria propia, estado y recursos',{s:1})
+      +box(294,104,160,56,'código')+box(474,104,160,56,'heap')+box(294,184,160,56,'stack')+box(474,184,160,56,'registros y PC')
+      +tx(294,276,'El programa solo es texto; el proceso está vivo.',{s:1});
+  }
+  if(i===1){
+    var rows=[['PID','4021'],['Estado','listo'],['Contador de programa','0x4005d0'],['Registros','rax, rbx, …'],['Prioridad','20'],['Protección','modo usuario']];
+    var s=box(120,12,440,318,null,{flat:true,c:'ca'})+tx(140,40,'PCB del proceso 4021',{b:1});
+    rows.forEach(function(r,k){var y=54+k*45;
+      s+=box(140,y,400,37,null,{flat:true,on:k===2})+tx(156,y+24,r[0])+tx(524,y+24,r[1],{a:'end',mono:1,s:1});});
+    return s;
+  }
+  return tx(340,40,'Cambio de contexto',{a:'middle',b:1})
+    +box(250,112,180,100,'CPU',{c:'ca',sub:'un proceso a la vez'})
+    +box(24,100,170,124,'PCB · proceso A',{sub:'el que sale: se guarda'})
+    +box(486,100,170,124,'PCB · proceso B',{sub:'el que entra: se carga'})
+    +ar(246,146,200,146,{c:'ck'})+tx(222,134,'guardar',{a:'middle',s:1})
+    +ar(482,180,436,180,{c:'ca'})+tx(458,204,'cargar',{a:'middle',s:1})
+    +tx(340,268,'El proceso B retoma justo donde se quedó.',{a:'middle',s:1});
+}
+
+/* ---------- Lección 2: los 5 estados ---------- */
+function dEstados(i){
+  var N={c:[20,100,'Creación'],l:[190,100,'Listo'],e:[390,100,'Ejecución'],t:[560,100,'Terminado'],b:[290,244,'Bloqueado']};
+  var E=[
+    {p:[130,128,190,128],l:['admisión',160,116,'middle']},
+    {p:[300,114,390,114],l:['despacho',345,102,'middle']},
+    {p:[440,157,398,244],l:['pide E/S',452,206,'start']},
+    {p:[312,244,262,158],l:['evento ocurre',250,214,'end']},
+    {p:[390,142,300,142],l:['expulsión (timeout)',345,168,'middle']},
+    {p:[500,128,560,128],l:['termina',530,116,'middle']}];
+  var dest=['l','e','b','l','l','t'][i];
+  var s='<g transform="translate(0,-50)">';
+  E.forEach(function(ed,k){var on=k===i;
+    s+=ar(ed.p[0],ed.p[1],ed.p[2],ed.p[3],{c:on?'ca':'n',faint:!on});
+    s+='<text class="'+(on?'t ca b':'ts')+' lbl" x="'+ed.l[1]+'" y="'+ed.l[2]+'" text-anchor="'+ed.l[3]+'">'+esc(ed.l[0])+'</text>';});
+  Object.keys(N).forEach(function(k){var n=N[k];
+    s+=box(n[0],n[1],110,56,n[2],{c:k===dest?'ca':'',on:k===dest});});
+  var d=N[dest];
+  s+='<circle cx="'+(d[0]+98)+'" cy="'+(d[1]+12)+'" r="7" fill="var(--accent)"/>';
+  s+=tx(340,326,'El círculo es el proceso. Una flecha por transición: 6 en total.',{a:'middle',s:1});
+  if(i===2) s+=tx(520,262,'el CPU atiende a otro',{s:1,c:'ca'});
+  return s+'</g>';
+}
+
+/* ---------- Lección 3: modo usuario y kernel ---------- */
+function dModos(i){
+  var s='';
+  s+=box(20,14,640,120,null,{flat:true,c:'ca'})+tx(36,38,'Modo usuario · ring 3',{c:'ca',b:1});
+  s+=box(50,54,130,60,'Tu app',{on:i===1})+box(200,54,130,60,'Chrome')+box(350,54,130,60,'Rails');
+  s+=tx(500,90,'restringido',{s:1});
+  s+='<line x1="20" y1="152" x2="660" y2="152" stroke="var(--muted)" stroke-width="2" stroke-dasharray="7 6"/>';
+  s+=tx(644,148,'frontera',{a:'end',s:1});
+  s+=box(20,170,640,94,null,{flat:true,c:'ck',on:i===2||i===4})+tx(36,194,'Modo kernel · ring 0',{c:'ck',b:1});
+  s+=box(50,206,200,46,'SO (kernel)',{c:'ck'})+box(270,206,150,46,'Drivers',{c:'ck'});
+  s+=tx(520,234,'todo permitido',{s:1});
+  s+=box(20,284,640,44,null,{flat:true})+tx(36,311,'Hardware: disco, red, teclado, pantalla',{s:1});
+  if(i===1){
+    s+=ar(115,116,115,166,{c:'cb',dash:1})+'<text x="115" y="158" text-anchor="middle" font-size="20" fill="var(--bad)">✕</text>'
+      +tx(136,128,'acceso directo al hardware: rechazado',{s:1,c:'cb'});
+  }
+  if(i===2){
+    s+=ar(100,116,100,204,{c:'ck'})+tx(116,148,'syscall: read()',{c:'ck',b:1});
+  }
+  if(i===3){
+    s+=ar(100,116,100,204,{c:'ck',faint:1})
+      +ar(150,204,150,116,{c:'ca'})+tx(166,128,'return: resultado',{c:'ca',b:1})
+      +ar(345,254,345,282,{c:'ck'})+tx(360,274,'el driver habla con el disco',{s:1});
+  }
+  if(i===4){
+    s+=ar(330,282,330,266,{c:'ck'})+tx(644,311,'interrupción (IRQ): la inicia el hardware',{a:'end',c:'ck',b:1})
+      +tx(36,128,'ring 3 no emite interrupciones',{s:1,c:'cb'});
+  }
+  return s;
+}
+
+/* ---------- Lección 4: procesadores ---------- */
+function dProcesadores(i){
+  var s='';
+  if(i===0){
+    s+=box(30,40,250,250,null,{flat:true,c:'ca'})+tx(46,66,'CPU · 1 núcleo',{c:'ca',b:1});
+    s+=box(60,100,190,100,'Núcleo 0',{c:'ca',sub:'ejecutando P1',on:1});
+    s+=tx(155,244,'un núcleo = una secuencia a la vez',{a:'middle',s:1});
+    s+=tx(330,66,'Procesos listos, esperando turno',{b:1});
+    ['P2','P3','P4'].forEach(function(p,k){s+=box(330+k*100,90,84,50,p);});
+    s+=ar(330,168,256,168,{c:'ca'})+tx(293,190,'turnos',{a:'middle',s:1});
+    s+=tx(330,250,'El SO los turna tan rápido que parece simultáneo.',{s:1});
+    s+=tx(330,270,'Eso es concurrencia, no paralelismo.',{s:1});
+  }
+  if(i===1){
+    s+=box(30,30,430,280,null,{flat:true,c:'ca'})+tx(46,56,'Un chip · 4 núcleos',{c:'ca',b:1});
+    [[60,80],[250,80],[60,190],[250,190]].forEach(function(p,k){s+=box(p[0],p[1],180,90,'Núcleo '+k,{c:'ca',sub:'ejecuta P'+(k+1)});});
+    s+=box(500,110,150,120,'RAM',{sub:'compartida'});
+    s+=ar(462,170,498,170,{c:'n'});
+    s+=tx(575,262,'4 procesos a la vez',{a:'middle',s:1});
+    s+=tx(575,280,'(paralelismo real)',{a:'middle',s:1});
+  }
+  if(i===2){
+    s+=box(20,14,640,312,null,{flat:true})+tx(36,38,'Placa con 2 procesadores (sockets)',{b:1});
+    [[50,'Procesador A'],[350,'Procesador B']].forEach(function(c){
+      s+=box(c[0],56,270,138,null,{flat:true,c:'ca'})+tx(c[0]+14,80,c[1],{c:'ca',b:1})
+        +box(c[0]+16,94,112,80,'Núcleo',{c:'ca'})+box(c[0]+142,94,112,80,'Núcleo',{c:'ca'});
+      s+=ar(c[0]+135,196,c[0]+135,238,{c:'n'});});
+    s+=box(50,240,570,62,'RAM compartida',{sub:'un solo SO reparte el trabajo entre procesadores'});
+  }
+  return s;
+}
+
+/* ---------- Lección 5: hilos ---------- */
+function dHilos(i){
+  if(i===4) return dCarrera();
+  if(i===5) return dPosix();
+  var nT=i===0?1:3, shDim=i===3, prDim=i===2;
+  var s=box(20,10,640,320,null,{flat:true,c:'ca'})+tx(36,34,'Proceso (ej.: Puma sirviendo tu app Rails)',{b:1});
+  s+='<g class="'+(shDim?'dim':'')+'">'+box(40,46,600,104,null,{flat:true,c:'cs',on:i===2})
+    +tx(54,68,'Compartido por todos los hilos',{c:'cs',b:1})
+    +box(58,84,112,50,'código',{c:'cs'})+box(186,84,112,50,'heap',{c:'cs'})+box(314,84,150,50,'variables globales',{c:'cs'})+box(480,84,150,50,'archivos y sockets',{c:'cs'})+'</g>';
+  for(var k=0;k<nT;k++){var x=40+k*204;
+    s+='<g class="'+(prDim?'dim':'')+'">'+box(x,168,192,148,null,{flat:true,c:'cp',on:i===3})
+      +tx(x+14,190,'Hilo '+(k+1),{c:'cp',b:1})
+      +box(x+14,200,164,31,'stack',{c:'cp',flat:true})+box(x+14,238,164,31,'registros',{c:'cp',flat:true})+box(x+14,276,164,31,'contador de programa',{c:'cp',flat:true})+'</g>';}
+  if(i===0) s+=tx(300,246,'un solo hilo por ahora',{s:1});
+  return s;
+}
+function dCarrera(){
+  var s=box(20,10,640,320,null,{flat:true,c:'ca'})+tx(36,34,'Condición de carrera',{b:1});
+  s+=box(240,48,200,64,'contador = 1',{c:'cb',mono:1,sub:'esperado: 2',tc:'cb'});
+  [[50,'Hilo 1'],[370,'Hilo 2']].forEach(function(h){
+    s+=box(h[0],150,260,150,null,{flat:true,c:'cp'})+tx(h[0]+14,174,h[1],{c:'cp',b:1})
+      +tx(h[0]+14,206,'1) lee contador → 0',{mono:1,s:1})
+      +tx(h[0]+14,234,'2) calcula 0 + 1',{mono:1,s:1})
+      +tx(h[0]+14,262,'3) escribe 1',{mono:1,s:1});});
+  s+=ar(180,148,262,116,{c:'cb'})+ar(500,148,418,116,{c:'cb'});
+  s+=tx(340,320,'Los dos leyeron 0 antes de que el otro escribiera: se pierde una suma.',{a:'middle',s:1});
+  return s;
+}
+function dPosix(){
+  var lines=[['#include <pthread.h>',''],['pthread_t t;',''],['pthread_create(&t, NULL, tarea, NULL);','nuevo hilo'],['pthread_mutex_lock(&m);','entra a la zona protegida'],['contador++;','solo un hilo a la vez'],['pthread_mutex_unlock(&m);','sale'],['pthread_join(t, NULL);','espera a que termine']];
+  var s=box(20,10,640,320,null,{flat:true,c:'ca'})+tx(36,34,'POSIX · IEEE 1003.1c (pthreads)',{b:1});
+  s+=box(40,48,600,262,null,{flat:true});
+  lines.forEach(function(l,k){var y=84+k*34;
+    s+=tx(60,y,l[0],{mono:1})+(l[1]?tx(630,y,'// '+l[1],{a:'end',s:1,mono:1}):'');});
+  return s;
+}
+
+/* ---------- Lección 6: ULT vs KLT ---------- */
+function col(x0,kind,st){
+  var s='<g class="'+(st.dim?'dim':'')+'">';
+  s+=box(x0,10,310,320,null,{flat:true,on:st.on});
+  s+=tx(x0+16,34,kind==='ult'?'ULT · hilos de usuario':'KLT · hilos de kernel',{b:1,c:kind==='ult'?'cp':'cs'});
+  var ky=kind==='ult'?176:150;
+  for(var k=0;k<3;k++){
+    var bl=st.blocked[k], sub=bl===1?'bloqueado':(bl===2?'detenido':(st.run[k]?'corre':'listo'));
+    s+=box(x0+26+k*90,56,76,40,'T'+(k+1),{c:bl?'cb':'ca',sub:sub,tc:bl?'cb':''});
+    if(kind==='ult') s+=ar(x0+64+k*90,98,x0+64+k*90,120,{c:'n'});
+    else s+=ar(x0+64+k*90,98,x0+64+k*90,ky-2,{c:'n'});}
+  if(kind==='ult'){
+    s+=box(x0+20,122,270,34,'Biblioteca de hilos (modo usuario)',{flat:true,c:'cp'});
+    s+=ar(x0+155,158,x0+155,ky-2,{c:'n'});}
+  s+=box(x0+20,ky,270,34,st.kernel,{flat:true,c:'ck'});
+  for(var c=0;c<3;c++){
+    var busy=st.busy[c];
+    s+='<g class="'+(busy?'':'faint')+'">'+box(x0+20+c*92,238,82,48,'Núcleo '+(c+1),{c:busy?'ca':'',sub:busy?'ocupado':'libre',flat:!busy})+'</g>';
+    if(kind==='klt'||c===0) s+=ar(x0+61+c*92,ky+36,x0+61+c*92,236,{c:busy?'ca':'n',faint:!busy});}
+  return s+'</g>';
+}
+function dUlt(i){
+  if(i===4){
+    var s=box(20,10,310,320,null,{flat:true})+tx(36,34,'ULT',{b:1,c:'cp'})
+      +tx(36,70,'+ cambiar de hilo es rápido',{c:'cg'})+tx(36,96,'(no hay syscall)',{s:1})
+      +tx(36,136,'− usa 1 solo núcleo',{c:'cb'})+tx(36,176,'− una syscall bloqueante',{c:'cb'})+tx(36,196,'  frena a todos los hilos',{c:'cb'});
+    s+=box(350,10,310,320,null,{flat:true})+tx(366,34,'KLT',{b:1,c:'cs'})
+      +tx(366,70,'+ paralelismo real',{c:'cg'})+tx(366,96,'(un hilo por núcleo)',{s:1})
+      +tx(366,136,'+ un bloqueo no frena',{c:'cg'})+tx(366,156,'  a los demás hilos',{c:'cg'})
+      +tx(366,196,'− cambiar de hilo cuesta más',{c:'cb'})+tx(366,216,'  (pasa por el kernel)',{s:1});
+    return s;
+  }
+  var L={dim:false,on:false,blocked:[0,0,0],run:[1,0,0],busy:[1,0,0],kernel:'Kernel: ve 1 solo hilo'};
+  var R={dim:false,on:false,blocked:[0,0,0],run:[1,1,1],busy:[1,1,1],kernel:'Kernel: ve 3 hilos y los planifica'};
+  if(i===1){R.dim=true;L.on=true;}
+  if(i===2){R.dim=true;L.on=true;L.blocked=[1,2,2];L.run=[0,0,0];L.busy=[0,0,0];L.kernel='Kernel: proceso bloqueado';}
+  if(i===3){L.dim=true;R.on=true;R.blocked=[1,0,0];R.run=[0,1,1];R.busy=[0,1,1];R.kernel='Kernel: sigue con T2 y T3';}
+  return col(20,'ult',L)+col(350,'klt',R);
+}
+
+/* ---------- Datos de las lecciones ---------- */
+var L=[
+{id:'proceso',title:'Proceso y PCB',ref:'OSTEP cap. 4',draw:dProceso,steps:[
+ {t:'Programa y proceso no son lo mismo',p:'Un programa es un archivo inerte en disco. Un proceso es ese programa en ejecución, con memoria propia, un estado y recursos asignados.',ex:'Ejecutas ruby app.rb: el SO crea un proceso nuevo con su PID.',nt:'En tus notas: el proceso es la instancia de ejecución de un programa.',q:'Si abres dos veces el mismo programa, ¿cuántos programas y cuántos procesos hay?'},
+ {t:'El SO guarda una ficha por proceso: el PCB',p:'El PCB (Process Control Block) reúne lo que el SO necesita para administrar el proceso: PID, estado, contador de programa, registros, prioridad y protección.',ex:'Con 300 procesos abiertos en tu laptop, el SO mantiene 300 PCB.',nt:'En tus notas: cada proceso tiene su propio PCB, creado por el SO.',q:'¿Qué campo del PCB le dice al SO dónde retomar el proceso?'},
+ {t:'El PCB hace posible el cambio de contexto',p:'Cuando el CPU cambia de proceso, el SO guarda en su PCB el estado del que sale (contador de programa y registros) y carga el del que entra.',ex:'Tu navegador espera la red y el CPU atiende al editor; al volver, el navegador sigue exactamente donde estaba.',nt:'',q:'¿Qué pasaría si el SO no guardara el contador de programa al sacar un proceso?'}]},
+{id:'estados',title:'Los 5 estados',ref:'OSTEP cap. 4',h:296,draw:dEstados,steps:[
+ {t:'Creación → Listo',p:'Al crear el proceso, el SO le asigna un PID, reserva sus recursos y lo deja listo para correr.',ex:'Ejecutas rails s: nace el proceso del servidor.',nt:'En tus notas: modelo de cinco estados (creación, listo, ejecución, bloqueado, terminado).',q:'¿Qué verifica el SO antes de dejarlo en Listo?'},
+ {t:'Listo → Ejecución',p:'El planificador (scheduler) elige un proceso listo y le da el CPU. Un núcleo ejecuta un proceso a la vez.',ex:'5 procesos listos y 1 núcleo: 4 esperan su turno.',nt:'',q:'¿Quién decide qué proceso listo pasa a ejecución?'},
+ {t:'Ejecución → Bloqueado',p:'El proceso pide algo lento y no puede seguir hasta que llegue. Mientras espera no usa CPU.',ex:'Tu petición Rails espera la respuesta de PostgreSQL.',nt:'',q:'¿Qué hace el CPU mientras ese proceso está bloqueado?'},
+ {t:'Bloqueado → Listo',p:'Cuando ocurre el evento esperado (normalmente una interrupción del hardware), el proceso vuelve a la fila de listos. No pasa directo a ejecución.',ex:'Llegó la respuesta de PostgreSQL: la petición vuelve a la fila.',nt:'',q:'¿Por qué pasa a Listo y no directo a Ejecución?'},
+ {t:'Ejecución → Listo',p:'Si se le acaba su turno (quantum), el SO lo expulsa y cede el CPU a otro proceso. No esperaba nada: solo cede el turno.',ex:'Un cálculo largo no deja congelado al resto del sistema.',nt:'',q:'¿En qué se diferencia esta transición de Ejecución → Bloqueado?'},
+ {t:'Ejecución → Terminado',p:'El proceso termina o lo detienen. El SO recupera sus recursos (memoria, archivos) para que otros procesos los usen.',ex:'Cierras el servidor con Ctrl+C.',nt:'',q:'Reto: activa el modo práctica y dibuja de memoria los 5 estados con sus 6 transiciones.'}]},
+{id:'modos',title:'Modo usuario y kernel',ref:'OSTEP cap. 6',draw:dModos,steps:[
+ {t:'Dos modos de ejecución',p:'Modo usuario: restringido, donde corren tus apps. Modo kernel (privilegiado): donde corre el SO, con acceso a toda la memoria y al hardware.',ex:'Chrome y Rails corren en modo usuario; el driver del disco, en modo kernel.',nt:'Tus notas dicen "proceso de usuario" y "proceso de sistema". En la práctica es el modo del código: una misma app pasa a modo kernel durante una syscall.',q:'¿Por qué conviene que tus apps no corran en modo kernel?'},
+ {t:'El CPU bloquea el acceso directo',p:'Si una app en modo usuario intenta una instrucción privilegiada (hablar directo con el disco), el CPU la rechaza.',ex:'Un bug en tu app no puede escribir encima de la memoria del kernel.',nt:'',q:'¿Qué pasaría si cualquier app pudiera escribir directo al disco?'},
+ {t:'La syscall: pedir un servicio',p:'La app pide ayuda al kernel con una llamada al sistema (read, write, open). El CPU pasa a modo kernel de forma controlada.',ex:'Tu código Ruby llama File.read; por debajo termina en read().',nt:'',q:'¿Quién inicia una syscall?'},
+ {t:'El kernel responde y regresa',p:'El kernel valida el pedido, usa el driver para hablar con el hardware y devuelve el resultado. El CPU vuelve a modo usuario.',ex:'File.read recibe los bytes del archivo.',nt:'',q:'¿Qué comprueba el kernel antes de ejecutar el pedido?'},
+ {t:'La interrupción va al revés',p:'Una interrupción la inicia el hardware (el disco terminó, se presionó una tecla) y entra al kernel. Una app en modo usuario no emite interrupciones.',ex:'El disco termina de leer y avisa con una interrupción: el proceso bloqueado pasa a listo.',nt:'',q:'Completa: la syscall la inicia ___ y la interrupción la inicia ___.'}]},
+{id:'procesadores',title:'Multinúcleo y multiprocesador',ref:'OSTEP cap. 10 (adelanto)',draw:dProcesadores,steps:[
+ {t:'Un núcleo, un proceso a la vez',p:'Un núcleo ejecuta una secuencia de instrucciones a la vez. Con muchos procesos, el SO los turna tan rápido que parece simultáneo.',ex:'Una PC antigua de un solo núcleo reproduciendo música y navegando.',nt:'',q:'¿Concurrencia y paralelismo son lo mismo? ¿Cuál ocurre con 1 núcleo?'},
+ {t:'Multinúcleo: varios núcleos en un chip',p:'Un solo chip con varios núcleos: cada uno ejecuta un proceso al mismo tiempo (paralelismo real) y comparten la memoria.',ex:'Una laptop de 8 núcleos corre 8 procesos a la vez.',nt:'',q:'Si tu programa tiene un solo hilo, ¿por qué más núcleos no lo aceleran?'},
+ {t:'Multiprocesador: varios chips',p:'Varios procesadores (chips) en la misma máquina, cada uno con sus núcleos, compartiendo la memoria principal bajo un solo SO.',ex:'Un servidor con 2 sockets.',nt:'Revisa la definición de tus diapositivas: algunos textos usan "multiprocesador" también para varios núcleos.',q:'¿Cuál es la diferencia física entre multinúcleo y multiprocesador?'}]},
+{id:'hilos',title:'Hilos: compartido vs privado',ref:'OSTEP cap. 26 y 27',draw:dHilos,steps:[
+ {t:'Todo proceso nace con un hilo',p:'Un hilo es una secuencia de ejecución. El proceso aporta la memoria y los recursos; el hilo aporta la ejecución.',ex:'Un script Ruby simple: 1 proceso, 1 hilo.',nt:'',q:'¿Qué aporta el proceso y qué aporta el hilo?'},
+ {t:'Más hilos en el mismo proceso',p:'Un hilo es un proceso ligero: otra secuencia de ejecución dentro del mismo proceso. Crearlo no copia la memoria, por eso es más barato que crear un proceso.',ex:'Puma atiende 3 peticiones a la vez con 3 hilos.',nt:'',q:'¿Por qué crear un hilo es más barato que crear un proceso?'},
+ {t:'Lo que comparten',p:'Todos los hilos ven el mismo código, el mismo heap (objetos), las variables globales y los archivos y sockets abiertos.',ex:'Los 3 hilos de Puma usan el mismo pool de conexiones a PostgreSQL.',nt:'',q:'Si un hilo abre un archivo, ¿lo ven los otros hilos?'},
+ {t:'Lo privado de cada hilo',p:'Cada hilo tiene su propio stack (llamadas y variables locales), sus registros y su contador de programa (PC), porque cada uno va en un punto distinto del código.',ex:'Cada petición de Puma guarda sus variables locales en el stack de su hilo.',nt:'',q:'¿Por qué cada hilo necesita su propio stack y su propio PC?'},
+ {t:'El riesgo de compartir',p:'Como comparten el heap y los globales, dos hilos que modifican lo mismo a la vez pueden pisarse: es una condición de carrera. Se evita sincronizando (por ejemplo, con un mutex).',ex:'Dos peticiones suman 1 a un contador global y queda +1 en vez de +2.',nt:'',q:'¿Por qué una variable local del stack no sufre este problema?'},
+ {t:'El estándar POSIX (IEEE 1003.1c)',p:'POSIX define pthreads, una API común para crear y sincronizar hilos en Unix, Linux y macOS: pthread_create, pthread_join y pthread_mutex_lock.',ex:'El mismo código en C compila en Linux y en macOS.',nt:'',q:'¿Para qué sirve pthread_join?'}]},
+{id:'ult-klt',title:'Hilos ULT vs KLT',ref:'Tu L6 (OSTEP casi no usa estos términos)',draw:dUlt,steps:[
+ {t:'Dos formas de implementar hilos',p:'ULT: una biblioteca en modo usuario crea y planifica los hilos; el kernel no sabe que existen. KLT: el kernel los crea y los planifica.',ex:'Muchos runtimes modernos combinan ambos, por ejemplo las goroutines de Go sobre hilos del kernel.',nt:'',q:'¿Quién planifica los ULT y quién los KLT?'},
+ {t:'ULT: el kernel ve un solo hilo',p:'Aunque haya 3 ULT, el kernel ve un proceso con un hilo, así que solo le da un núcleo. Cambiar entre ULT es rápido porque no hay syscall.',ex:'',nt:'',q:'¿Por qué un ULT no aprovecha un multinúcleo?'},
+ {t:'ULT: un bloqueo frena a todos',p:'Si un ULT hace una syscall bloqueante, el kernel bloquea el proceso entero y los otros ULT quedan detenidos aunque estén listos.',ex:'Un hilo espera al disco y los otros dos no pueden atender nada.',nt:'',q:'Para el kernel, ¿qué está bloqueado: un hilo o un proceso?'},
+ {t:'KLT: el kernel ve cada hilo',p:'El kernel planifica cada hilo: pueden correr en núcleos distintos al mismo tiempo y, si uno se bloquea, los demás siguen.',ex:'Una petición espera a PostgreSQL y las otras siguen atendiéndose.',nt:'',q:'¿Qué ganas y qué pierdes al usar KLT en vez de ULT?'},
+ {t:'Resumen: ULT vs KLT',p:'ULT: cambio rápido, pero 1 núcleo y un bloqueo frena todo. KLT: paralelismo real y bloqueo aislado, a cambio de un costo mayor por pasar por el kernel.',ex:'',nt:'',q:'Reto: explica en 2 frases por qué un ULT no aprovecha el multinúcleo y un KLT sí.'}]}
+];
+
+/* ---------- Interfaz ---------- */
+var li=0, si=0, seen={};
+function $(id){return document.getElementById(id);}
+try{var raw=localStorage.getItem('oslab.seen');if(raw)seen=JSON.parse(raw)||{};}catch(e){}
+function saveSeen(){try{localStorage.setItem('oslab.seen',JSON.stringify(seen));}catch(e){}}
+
+function build(){
+  var nav=$('lessons');nav.innerHTML='';
+  L.forEach(function(l,k){
+    var b=document.createElement('button');b.type='button';b.className='lesson';b.id='les-'+k;
+    b.innerHTML='<span class="n">'+(k+1)+'</span><span>'+esc(l.title)+'<span class="meta">'+l.steps.length+' pasos</span></span>';
+    b.addEventListener('click',function(){go(k,0,true);});
+    nav.appendChild(b);});
+}
+function render(){
+  var l=L[li],s=l.steps[si];
+  seen[l.id+'-'+si]=1;saveSeen();
+  L.forEach(function(x,k){var b=$('les-'+k);b.setAttribute('aria-current',k===li?'true':'false');
+    var all=x.steps.every(function(_,j){return seen[x.id+'-'+j];});b.classList.toggle('done',all);});
+  $('lt').textContent=(li+1)+'. '+l.title;
+  $('lref').textContent='Fuente: '+l.ref;
+  var sg=$('segs');sg.innerHTML='';
+  l.steps.forEach(function(_,j){var b=document.createElement('button');b.type='button';
+    b.className='seg'+(j<si?' past':'')+(j===si?' now':'');
+    b.setAttribute('aria-label','Paso '+(j+1)+' de '+l.steps.length);
+    b.addEventListener('click',function(){go(li,j,true);});sg.appendChild(b);});
+  $('fig').innerHTML='<svg viewBox="0 0 '+W+' '+(l.h||H)+'" role="img" aria-label="'+esc(s.t)+'">'+defs()+l.draw(si)+'</svg>';
+  $('stag').textContent='Paso '+(si+1)+' de '+l.steps.length;
+  $('st').textContent=s.t;
+  $('sp').textContent=s.p;
+  $('sex').textContent=s.ex?'Ejemplo: '+s.ex:'';$('sex').hidden=!s.ex;
+  $('snt').textContent=s.nt;$('snt').hidden=!s.nt;
+  $('sq').textContent=s.q;
+  $('copied').hidden=true;$('fb').hidden=true;
+  $('prev').disabled=(li===0&&si===0);
+  $('next').disabled=(li===L.length-1&&si===l.steps.length-1);
+  document.title='Lab de procesos e hilos';
+}
+function go(l,s,setHash){
+  li=l;si=Math.max(0,Math.min(s,L[l].steps.length-1));
+  render();
+  if(setHash){try{var h='#'+L[li].id+'-'+(si+1);if(location.hash!==h)location.hash=h;}catch(e){}}
+}
+function step(d){
+  var s=si+d,l=li;
+  if(s<0){if(l===0)return;l--;s=L[l].steps.length-1;}
+  else if(s>=L[l].steps.length){if(l===L.length-1)return;l++;s=0;}
+  go(l,s,true);
+}
+function fromHash(){
+  var m=/^#([a-z-]+)-(\d+)$/.exec(location.hash||'');
+  if(!m)return false;
+  for(var k=0;k<L.length;k++){if(L[k].id===m[1]){li=k;si=Math.max(0,Math.min(parseInt(m[2],10)-1,L[k].steps.length-1));return true;}}
+  return false;
+}
+$('prev').addEventListener('click',function(){step(-1);});
+$('next').addEventListener('click',function(){step(1);});
+document.addEventListener('keydown',function(e){
+  var t=e.target&&e.target.tagName;if(t==='INPUT'||t==='TEXTAREA')return;
+  if(e.key==='ArrowRight'){step(1);}else if(e.key==='ArrowLeft'){step(-1);}
+});
+$('practice').addEventListener('change',function(e){document.body.classList.toggle('practice',e.target.checked);});
+$('copy').addEventListener('click',function(){
+  var l=L[li],s=l.steps[si];
+  var text='Estoy repasando "'+l.title+' · '+s.t+'" en mi Lab de procesos e hilos.\nPregunta: '+s.q+'\nMi respuesta: ';
+  var ok=false;
+  try{navigator.clipboard.writeText(text).then(function(){$('copied').hidden=false;$('fb').hidden=true;},function(){showFb(text);});ok=true;}catch(e){}
+  if(!ok)showFb(text);
+});
+function showFb(text){var f=$('fb');f.value=text;f.hidden=false;f.focus();f.select();}
+window.addEventListener('hashchange',function(){if(fromHash())render();});
+
+build();
+fromHash();
+render();
+})();
+</script>
+</body>
+</html>
