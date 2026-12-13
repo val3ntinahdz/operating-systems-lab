@@ -1,0 +1,6 @@
+.next
+out
+coverage
+package-lock.json
+procesos-hilos
+README.md
